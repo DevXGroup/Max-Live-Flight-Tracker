@@ -132,7 +132,7 @@ export default function FlightMap({ flight, onRefresh }: FlightMapProps) {
             : 'Route guide is unconfirmed.';
 
     return (
-        <div className="w-full">
+        <div role="region" aria-label={`Flight map for ${flight.flightNumber}`} className="w-full">
             <div className="w-full h-[400px] md:h-[500px] rounded-3xl overflow-hidden border border-slate-800 shadow-2xl relative z-0 group">
                 <MapContainer
                     center={center}
@@ -162,7 +162,12 @@ export default function FlightMap({ flight, onRefresh }: FlightMapProps) {
                     )}
 
                     {originPos && (
-                        <Marker position={originPos} icon={getAirportIcon('origin')}>
+                        <Marker
+                            position={originPos}
+                            icon={getAirportIcon('origin')}
+                            keyboard
+                            title={`Departure airport: ${flight.departure.code ? `${flight.departure.code} — ` : ''}${flight.departure.airport || 'Airport unavailable'}`}
+                        >
                             <Popup>
                                 <div className="font-bold text-emerald-400">{flight.departure.code || 'Departure'}</div>
                                 <div className="text-xs text-slate-300">{flight.departure.airport || 'Airport unavailable'}</div>
@@ -171,7 +176,12 @@ export default function FlightMap({ flight, onRefresh }: FlightMapProps) {
                     )}
 
                     {destPos && (
-                        <Marker position={destPos} icon={getAirportIcon('destination')}>
+                        <Marker
+                            position={destPos}
+                            icon={getAirportIcon('destination')}
+                            keyboard
+                            title={`Arrival airport: ${flight.arrival.code ? `${flight.arrival.code} — ` : ''}${flight.arrival.airport || 'Airport unavailable'}`}
+                        >
                             <Popup>
                                 <div className="font-bold text-rose-400">{flight.arrival.code || 'Arrival'}</div>
                                 <div className="text-xs text-slate-300">{flight.arrival.airport || 'Airport unavailable'}</div>
@@ -180,7 +190,12 @@ export default function FlightMap({ flight, onRefresh }: FlightMapProps) {
                     )}
 
                     {planePos && (
-                        <Marker position={planePos} icon={getPlaneIcon(visualHeading)}>
+                        <Marker
+                            position={planePos}
+                            icon={getPlaneIcon(visualHeading)}
+                            keyboard
+                            title={`Flight ${flight.flightNumber} current position`}
+                        >
                             <Popup>
                                 <div className="p-1 min-w-[150px]">
                                     <div className="font-bold text-blue-400 flex items-center justify-between mb-1">
