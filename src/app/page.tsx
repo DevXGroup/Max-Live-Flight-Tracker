@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { FlightStatus, getFlightData } from '@/lib/api';
 import SearchBar from '@/components/SearchBar';
 import FlightCard from '@/components/FlightCard';
-import { Plane } from 'lucide-react';
+import { Check, Plane, Share2 } from 'lucide-react';
 
 import InteractiveBackground from '@/components/InteractiveBackground';
 
@@ -27,9 +27,11 @@ export default function Home() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [lastSuccessfulUpdate, setLastSuccessfulUpdate] = useState<Date | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [linkCopied, setLinkCopied] = useState(false);
   const requestId = useRef(0);
   const activeController = useRef<AbortController | null>(null);
   const refreshInFlight = useRef(false);
+  const initialLoadDone = useRef(false);
 
   const handleSearch = useCallback(async (flightNumber: string) => {
     activeController.current?.abort();
@@ -140,6 +142,41 @@ export default function Home() {
     requestId.current += 1;
   }, []);
 
+  // Run the search from a shared link: /?f=UAL1759
+  useEffect(() => {
+    if (initialLoadDone.current) return;
+    initialLoadDone.current = true;
+    const flightFromUrl = new URLSearchParams(window.location.search)
+      .get('f')
+      ?.trim();
+    if (!flightFromUrl) return;
+    // Defer so the search state updates happen after mount, not synchronously
+    // inside the effect (react-hooks/set-state-in-effect).
+    const timer = window.setTimeout(() => {
+      void handleSearch(flightFromUrl);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [handleSearch]);
+
+  const shareFlight = async () => {
+    if (!searchQuery) return;
+    const flightNumber = searchQuery.trim().toUpperCase().replace(/\s+/g, '');
+    const url = `${window.location.origin}${window.location.pathname}?f=${encodeURIComponent(flightNumber)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // Fallback for browsers without clipboard API access.
+      const helper = document.createElement('input');
+      helper.value = url;
+      document.body.appendChild(helper);
+      helper.select();
+      document.execCommand('copy');
+      document.body.removeChild(helper);
+    }
+    setLinkCopied(true);
+    window.setTimeout(() => setLinkCopied(false), 2000);
+  };
+
   return (
     <main className="min-h-screen bg-[#0f172a] text-slate-100 p-4 md:p-8 relative overflow-hidden">
       <InteractiveBackground />
@@ -188,6 +225,25 @@ export default function Home() {
 
         {flightData && (
           <div className="space-y-8 animate-fade-in">
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={shareFlight}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800/60 px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-slate-800 hover:text-blue-300"
+              >
+                {linkCopied ? (
+                  <Check size={16} aria-hidden="true" />
+                ) : (
+                  <Share2 size={16} aria-hidden="true" />
+                )}
+                {linkCopied ? 'Link copied' : 'Share this flight'}
+              </button>
+              {linkCopied && (
+                <span role="status" className="text-sm text-emerald-300">
+                  Copied! Open the link to load this flight.
+                </span>
+              )}
+            </div>
             <FlightCard
               flight={flightData}
               lastSuccessfulUpdate={lastSuccessfulUpdate}
