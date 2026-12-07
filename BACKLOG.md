@@ -2,10 +2,15 @@
 project: max-live-flight-tracker
 name: Live Flight Tracker
 status: live
-updated: 2026-11-10
+updated: 2026-12-07
 health: healthy
 where_we_are: "Flight provider release dfc4301 is promoted and live. Exact-SHA CI, live SWA/WN/UAL lookups, and responsive visual checks passed. See docs/TEST-LEDGER.md."
 todos:
+  - id: oss-launch
+    priority: P1
+    title: "Open-source launch: social preview image, good-first-issue tickets, Show HN and awesome-list submissions"
+    why: "2026-12-07 polish added MIT LICENSE, README with hero images, CONTRIBUTING, SECURITY, issue templates and repo topics. Traction needs the launch steps in powerkit/docs/OPEN-SOURCE-PLAN.md; posting needs Max's yes."
+    owner: claude
   - id: add-monitoring
     priority: P2
     title: "Add basic uptime or error monitoring for the live site"

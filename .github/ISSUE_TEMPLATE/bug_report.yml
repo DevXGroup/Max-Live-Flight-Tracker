@@ -1,0 +1,23 @@
+name: Bug report
+description: Something shows wrong or breaks
+labels: [bug]
+body:
+  - type: input
+    id: flight
+    attributes:
+      label: Flight number and time you searched (UTC)
+      placeholder: UAL1759, 2026-12-07 18:30 UTC
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you saw and what you expected
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Live site or local, browser and device
+      placeholder: flight.devxgroup.io, Safari on iPhone
