@@ -5,7 +5,7 @@ status: paused
 ---
 # Live Flight Tracker, in one page
 
-> Deeper docs: `BACKLOG.md` for what's next, `README.md` for how to run it, `FEATURES.md` for
+> Deeper docs: `BACKLOG.md` for what's next, `README.md` for how to run it, `docs/history/FEATURES.md` for
 > the full feature list as it stood at last major update.
 
 ## What this is
@@ -53,6 +53,12 @@ was written to the repository or the PowerKit vault. No database write, billing-
 change, or new provider account was made. Follow the credential-vault rule for future key
 management.
 
+## Open source (2026-12-07)
+
+Public repo `DevXGroup/Max-Live-Flight-Tracker`, MIT licensed. README rewritten for strangers
+(hero images in `docs/readme/`, quickstart, config table, data licenses), CONTRIBUTING,
+SECURITY, issue and PR templates added; stale root notes moved to `docs/history/`.
+
 ## What happens next, in order
 
 1. Add basic alerting for provider failures and consider a permission-cleared independent
@@ -70,7 +76,7 @@ management.
 |---|---|
 | What's next / open items | `BACKLOG.md` |
 | How to run it locally | `README.md` |
-| Full feature list (as of last major update) | `FEATURES.md` |
+| Full feature list (as of last major update) | `docs/history/FEATURES.md` |
 | Main page / search UI | `src/app/page.tsx` |
 | Client wrapper / provider orchestration | `src/lib/api.ts` / `src/lib/flight-server.ts` |
 | Stable provider-to-UI contract | `src/lib/flight-types.ts` / `docs/FLIGHT-DATA-CONTRACT.md` |
