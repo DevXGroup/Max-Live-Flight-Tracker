@@ -77,3 +77,9 @@ body {
 .animate-fade-in {
   animation: fadeIn 0.7s ease-out forwards;
 }
+
+/* Keep keyboard focus visible, including controls rendered by Leaflet. */
+:where(a[href], button, input, select, textarea, [role="button"], [tabindex]):focus-visible {
+  outline: 3px solid #38bdf8 !important;
+  outline-offset: 3px !important;
+}
