@@ -68,7 +68,7 @@ Everything works with no config. Copy `.env.example` to `.env.local` only if you
 |---|---|---|
 | `DATA_SOURCE` | `adsb-lol` | `hybrid` adds schedule data (gates, terminals, times) from AviationStack. |
 | `AVIATION_STACK_KEY` | empty | Your own [AviationStack](https://aviationstack.com) key, needed for `hybrid`. Read only on the server, never sent to the browser. |
-| `FLIGHT_POSITION_PROVIDERS` | empty | Extra position feeds (`adsb.fi`, `airplanes.live`), only if their terms allow your use. |
+| `FLIGHT_POSITION_PROVIDERS` | empty | Extra position feed `airplanes.live`, only if its terms allow your use. adsb.fi is always the backup feed. |
 
 Keys stay on the server: the browser only talks to `src/app/api/flight/route.ts`.
 
@@ -79,6 +79,7 @@ Keys stay on the server: the browser only talks to `src/app/api/flight/route.ts`
 | Data | Source | License |
 |---|---|---|
 | Live aircraft position, speed, altitude | [adsb.lol](https://www.adsb.lol/), a community network of ADS-B receivers | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| Live position backup when adsb.lol is down or rate-limited | [adsb.fi](https://adsb.fi/) open data, 1 request per second | Personal, non-commercial use; credit adsb.fi |
 | Reference routes and airport locations | [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data) | CC0 |
 | Schedule, gate, terminal (optional) | [AviationStack](https://aviationstack.com), your own key | Their terms |
 | Map tiles | [OpenStreetMap](https://www.openstreetmap.org/copyright) via Leaflet | ODbL |

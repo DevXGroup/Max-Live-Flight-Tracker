@@ -324,3 +324,24 @@ test('climb-out speed gives no speed estimate; the scheduled arrival is used ins
         assert.ok(result.dataQuality.warnings.includes('Time remaining is based on the scheduled arrival.'));
     } finally { globalThis.fetch = before; }
 });
+
+test('adsb.fi is not called when adsb.lol answered, and serves the aircraft-id lookup when adsb.lol is rate-limited', async () => {
+    setEnv('DATA_SOURCE', 'hybrid'); setEnv('AVIATION_STACK_KEY', 'test-only-placeholder'); setEnv('FLIGHT_POSITION_PROVIDERS', undefined);
+    const now = Date.now();
+    const urls: string[] = [];
+    const before = globalThis.fetch;
+    try {
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+            const url = String(input); urls.push(url);
+            if (url.includes('aviationstack.com')) return json(schedule('BA489', now - 60 * 60_000, now + 50 * 60_000, '4008F5'));
+            if (url.includes('api.adsb.lol/v2/callsign/')) return json({ now, ac: [] });
+            if (url.includes('api.adsb.lol/v2/hex/')) return new Response('rate limit exceeded', { status: 429, headers: { 'retry-after': '30' } });
+            if (url.includes('opendata.adsb.fi/api/v2/hex/4008f5')) return json({ now, ac: [onRoute(now, '4008f5', 'BAW46EZ')] });
+            return referenceCsv(url) ?? new Response('', { status: 404 });
+        }) as typeof fetch;
+        const result = await getFlightDataServer('BA489');
+        assert.equal(result.liveData.latitude, 47.07);
+        assert.equal(result.dataSources.position, 'adsb.fi');
+        assert.equal(urls.some(u => u.includes('opendata.adsb.fi/api/v2/callsign')), false, 'callsign search answered by adsb.lol');
+    } finally { globalThis.fetch = before; }
+});

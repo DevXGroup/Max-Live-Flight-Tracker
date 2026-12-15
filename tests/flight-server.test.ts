@@ -454,8 +454,8 @@ test('schedule airport absent from local list uses pinned CC0 coordinates by pro
     } finally { globalThis.fetch = before; setEnv('DATA_SOURCE', undefined); setEnv('AVIATION_STACK_KEY', undefined); }
 });
 
-test('provider timeout/failure falls through only to explicitly enabled fallback', async () => {
-    setEnv('DATA_SOURCE', undefined); setEnv('AVIATION_STACK_KEY', undefined); setEnv('FLIGHT_POSITION_PROVIDERS', 'adsb.fi');
+test('provider timeout/failure falls through to the adsb.fi backup with no opt-in', async () => {
+    setEnv('DATA_SOURCE', undefined); setEnv('AVIATION_STACK_KEY', undefined); setEnv('FLIGHT_POSITION_PROVIDERS', undefined);
     const seen: string[] = [];
     const before = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -498,7 +498,10 @@ test('deduplicates same-flight work and caps distinct upstream lookups per proce
     setEnv('DATA_SOURCE', undefined); setEnv('AVIATION_STACK_KEY', undefined); setEnv('FLIGHT_POSITION_PROVIDERS', undefined);
     const pending: Array<(reason: Error) => void> = [];
     const before = globalThis.fetch;
-    globalThis.fetch = (() => new Promise<Response>((_resolve, reject) => pending.push(reject))) as typeof fetch;
+    // The adsb.fi backup fails fast so only primary lookups stay pending.
+    globalThis.fetch = ((input: RequestInfo | URL) => String(input).includes('opendata.adsb.fi')
+        ? Promise.reject(new Error('backup down'))
+        : new Promise<Response>((_resolve, reject) => pending.push(reject))) as typeof fetch;
     const requests = ['WN910','WN911','WN912','WN913','WN914','WN915','WN916','WN917'].map(code => getFlightDataServer(code));
     try {
         while (pending.length < 8) await new Promise(resolve => setImmediate(resolve));
