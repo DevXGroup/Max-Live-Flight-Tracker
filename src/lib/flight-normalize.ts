@@ -134,18 +134,22 @@ export function missingFlightFields(flight: FlightStatus): string[] {
 export function providerLocalTimeToUtc(value: unknown, timezone: unknown): string | null {
     if (typeof value !== 'string') return null;
     const wall = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\+00:?00$/);
-    if (!wall || typeof timezone !== 'string' || !timezone) {
+    if (wall && (typeof timezone !== 'string' || !timezone)) return null; // local time with no zone cannot be placed
+    if (!wall) {
         if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(value)) return null;
         const date = new Date(value);
         return Number.isFinite(date.getTime()) ? date.toISOString() : null;
     }
     const [, y, mo, d, h, mi, s] = wall;
+    if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31 || +h > 23 || +mi > 59 || +(s ?? 0) > 59) return null;
     const asUtc = Date.UTC(+y, +mo - 1, +d, +h, +mi, +(s ?? 0));
-    if (!Number.isFinite(asUtc)) return null;
+    if (!Number.isFinite(asUtc) || new Date(asUtc).getUTCDate() !== +d) return null;
     try {
         // Two passes settle the offset across a DST boundary.
         let guess = asUtc;
-        for (let i = 0; i < 2; i++) guess = asUtc - zoneOffsetMs(guess, timezone);
+        for (let i = 0; i < 2; i++) guess = asUtc - zoneOffsetMs(guess, timezone as string);
+        // Round trip: a wall time skipped by a DST jump does not exist, so it is unavailable.
+        if (guess + zoneOffsetMs(guess, timezone as string) !== asUtc) return null;
         return new Date(guess).toISOString();
     } catch { return null; }
 }
@@ -189,9 +193,10 @@ export function positionFitsRoute(position: PositionSnapshot, departure: Point, 
     const toArr = distanceKm(position.lat, position.lon, c, d);
     if (position.onGround === true) return toDep <= 8 || toArr <= 8;
     if (toDep + toArr > direct + Math.max(100, direct * 0.15)) return false;
-    if (position.heading === null || toArr < 60) return true;
+    // Just after takeoff the track can point anywhere; otherwise it must head for the arrival airport.
+    if (position.heading === null || toDep < 40) return true;
     const diff = Math.abs(((position.heading - bearingDeg(position.lat, position.lon, c, d)) + 540) % 360 - 180);
-    return diff <= 60;
+    return diff <= (toArr < 60 ? 100 : 60);
 }
 
 /** Percent of the route flown, from a live position and both airport endpoints. */
@@ -205,9 +210,9 @@ export function progressFromPosition(position: { lat: number; lon: number }, dep
     return Math.round(Math.max(0, Math.min(100, flown / (flown + left) * 100)) * 10) / 10;
 }
 
-/** Time left at the current ground speed. Null when slow (taxi, holding) or the airport is unknown. */
+/** Time left at the current ground speed. Null below cruise-like speed (taxi, climb-out, holding) or without the airport. */
 export function remainingTimeFromSpeed(position: { lat: number; lon: number; speed: number | null }, arrival: Point): string | null {
-    if (arrival.latitude == null || arrival.longitude == null || position.speed === null || position.speed < 120) return null;
+    if (arrival.latitude == null || arrival.longitude == null || position.speed === null || position.speed < 250) return null;
     const km = distanceKm(position.lat, position.lon, arrival.latitude, arrival.longitude);
     return formatMinutes(Math.round(km / (position.speed * 1.852) * 60));
 }

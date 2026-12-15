@@ -31,7 +31,7 @@ flowchart LR
 | `aircraft.altitude` | ADS-B barometric altitude, feet; validated geometric fallback only where implemented | Null when unknown. A ground flag is not a measured altitude |
 | `aircraft.heading` | Existing key retained for compatibility, carrying ADS-B true ground track in degrees | UI labels this as direction/track, not measured aircraft heading |
 | `liveData.latitude`, `.longitude` | Validated finite observed decimal degrees | Null when only schedule is available; zero is a valid coordinate |
-| `liveData.progress`, `.remainingTime` | Provider estimate first. With a live airborne position and both airports: progress from distance flown, time left from distance and ground speed (over 120 kt). Without a position: time to the scheduled arrival, only after departure. Each basis is named in a warning | Null without adequate evidence; a reference route alone does not justify a countdown or completion percentage |
+| `liveData.progress`, `.remainingTime` | Provider estimate first. With a live airborne position and both airports: progress from distance flown, time left from distance and ground speed (250 kt or more, so not during climb-out). Otherwise: time to the scheduled arrival, only after departure and not while on the ground. Each basis is named in a warning | Null without adequate evidence; a reference route alone does not justify a countdown or completion percentage |
 | `status` | Matched provider operational status, otherwise observed airborne/surface state | Surface is On Ground, not Landed. Empty coverage is not cancelled |
 | `dataSources` | Actual position, route and schedule sources used | Null for absent categories |
 | `dataQuality` | Original position timestamp, fetch timestamp, route confidence, missing paths and warnings | Cache reads must not reset observation age |
@@ -58,13 +58,21 @@ never matched, and AviationStack times were shifted by the airport's UTC offset.
 3. adsb.lol by the schedule's aircraft id (`icao24`). Accepted only inside the trip window
    (90 minutes either side) and when the aircraft fits the route: airborne inside the
    corridor and tracking toward arrival, or on the ground at one of the two airports.
-4. adsb.lol area search at the expected position along the route (one request when times
-   are known, up to three otherwise). An on-route aircraft with the schedule's tail number
-   wins; otherwise a candidate of the same airline must fly this exact airport pair in the
-   pinned VRS CC0 data, and only a single confirmed candidate is accepted.
-5. No schedule: the VRS reference route for the flight number (BA457 is `BAW457`
-   LEMD-EGLL) is returned with an "usual route, not confirmed for today" warning, plus
-   step 4 for airborne aircraft only. A wrong number with no reference still returns 404.
+4. adsb.lol area search at the expected position along the route (one request, needs
+   schedule times). A candidate must be airborne, of the same airline, on the corridor
+   and within 20 points of the progress the clock predicts. The schedule's tail number
+   decides; a candidate with a different known tail is rejected. Otherwise the
+   candidate's callsign must fly this exact airport pair in the pinned VRS CC0 data, and
+   only a single confirmed candidate is accepted. An ambiguous callsign match (two
+   aircraft) skips steps 3 and 4.
+5. No schedule: no plane is claimed by route search, because nothing ties a same-route
+   aircraft to this flight. The VRS reference route for the flight number (BA457 is
+   `BAW457` LEMD-EGLL) is returned with an "usual route, not confirmed for today"
+   warning. It is never attached to a live callsign position that does not fit it. A
+   number with no reference still returns 404.
+
+Local times: AviationStack `+00:00` wall times with no airport zone, impossible dates,
+and wall times skipped by a DST jump become null rather than a wrong instant.
 
 Fallbacks run only while under 8.5 seconds of the lookup budget, so the browser's 18
 second timeout is never hit. adsb.lol rate-limits per IP (429 seen in testing); a 429

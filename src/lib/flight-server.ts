@@ -1,9 +1,9 @@
 import 'server-only';
 import { FlightLookupError, type FlightStatus } from './flight-types';
-import { CALLSIGN_ALIASES, callsignMatches, distanceKm, emptyFlight, missingFlightFields, normalizeAircraft, normalizeFlightNumber, parseAdsbSnapshot, positionFitsRoute, progressFromPosition, providerLocalTimeToUtc, remainingTimeFromEstimate, remainingTimeFromSpeed, selectAircraft, withPosition, type AdsbAircraft, type PositionSnapshot } from './flight-normalize';
+import { CALLSIGN_ALIASES, callsignMatches, emptyFlight, missingFlightFields, normalizeAircraft, normalizeFlightNumber, parseAdsbSnapshot, positionFitsRoute, progressFromPosition, providerLocalTimeToUtc, remainingTimeFromEstimate, remainingTimeFromSpeed, selectAircraft, withPosition, type AdsbAircraft, type PositionSnapshot } from './flight-normalize';
 import { getCallsignRouteCodes, getReferenceAirport, getReferenceRoute, getReferenceRouteForFlight } from './flight-route-reference';
 import { getAirlineName } from './utils';
-import { getAirportCoords, icaoToIata } from './airports';
+import { getAirportCoords, icaoToIata, interpolatePosition } from './airports';
 
 const REQUEST_TIMEOUT_MS = 3_000;
 const POSITION_DEADLINE_MS = 9_000;
@@ -23,6 +23,14 @@ function timedFetch(url: string, init: RequestInit = {}, timeoutMs = REQUEST_TIM
     return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: 'no-store' });
 }
 
+function setCooldown(provider: string, retryAfter: string | null) {
+    const seconds = retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter)
+        ? Number(retryAfter)
+        : retryAfter ? (Date.parse(retryAfter) - Date.now()) / 1000 : 15;
+    const until = Date.now() + Math.min(60_000, Math.max(1_000, (Number.isFinite(seconds) ? seconds : 15) * 1000));
+    providerCooldowns.set(provider, Math.max(until, providerCooldowns.get(provider) ?? 0));
+}
+
 async function fetchAdsb(provider: string, callsign: string, timeoutMs: number) {
     const urls: Record<string, string> = {
         'adsb.lol': `https://api.adsb.lol/v2/callsign/${encodeURIComponent(callsign)}`,
@@ -33,11 +41,7 @@ async function fetchAdsb(provider: string, callsign: string, timeoutMs: number) 
     if (!url) return { now: Date.now(), ac: [] };
     const response = await timedFetch(url, { headers: { Accept: 'application/json' } }, timeoutMs);
     if (response.status === 429) {
-        const retryAfter = response.headers.get('retry-after');
-        const seconds = retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter)
-            ? Number(retryAfter)
-            : retryAfter ? (Date.parse(retryAfter) - Date.now()) / 1000 : 15;
-        providerCooldowns.set(provider, Date.now() + Math.min(60_000, Math.max(1_000, (Number.isFinite(seconds) ? seconds : 15) * 1000)));
+        setCooldown(provider, response.headers.get('retry-after'));
         throw new Error('position provider unavailable');
     }
     if (!response.ok) throw new Error('position provider unavailable');
@@ -307,10 +311,25 @@ async function adsbLol(path: string): Promise<{ now: number; ac: AdsbAircraft[] 
     if ((providerCooldowns.get('adsb.lol') ?? 0) > Date.now()) return null;
     try {
         const response = await timedFetch(`https://api.adsb.lol/v2/${path}`, { headers: { Accept: 'application/json' } }, FALLBACK_TIMEOUT_MS);
-        if (response.status === 429) { providerCooldowns.set('adsb.lol', Date.now() + 15_000); return null; }
+        if (response.status === 429) { setCooldown('adsb.lol', response.headers.get('retry-after')); return null; }
         if (!response.ok) return null;
-        return parseAdsbSnapshot(await response.json());
+        const snapshot = parseAdsbSnapshot(await response.json());
+        if (!snapshot) return null;
+        // Keep only well-formed rows so a null or partial entry cannot crash a fallback.
+        return { now: snapshot.now, ac: snapshot.ac.filter(row => !!row && typeof row === 'object' && typeof row.hex === 'string' && /^[a-f0-9]{6}$/i.test(row.hex)) };
     } catch { return null; }
+}
+
+/** A plain numeric callsign (BAW455) names its own flight; if it is not this one, the plane is on another leg. */
+function namesOtherFlight(flightNumber: string, callsign: string): boolean {
+    return /^[A-Z]{3}\d{1,4}$/.test(callsign) && !callsignMatches(flightNumber, callsign);
+}
+
+/** Airborne before this flight's departure time means the plane is still on its previous leg. */
+function airborneTooEarly(position: PositionSnapshot, route: RouteEnds, nowMs = Date.now()): boolean {
+    if (position.onGround !== false || route.departure.actualTime) return false;
+    const dep = Date.parse(route.departure.estimatedTime ?? route.departure.scheduledTime ?? '');
+    return Number.isFinite(dep) && nowMs < dep - 10 * 60_000;
 }
 
 function fresh(row: AdsbAircraft, snapshotTime: number): PositionSnapshot | null {
@@ -331,60 +350,60 @@ function inTripWindow(route: RouteEnds, nowMs = Date.now()): boolean {
  * search misses them. The aircraft must sit on this route to be accepted, since the same
  * airframe flies other legs the same day.
  */
-async function findByAircraftId(hex: string, route: RouteEnds): Promise<Observation | null> {
+async function findByAircraftId(flightNumber: string, hex: string, route: RouteEnds): Promise<Observation | null> {
     const snapshot = await adsbLol(`hex/${hex}`);
-    const row = snapshot?.ac.find(a => typeof a.hex === 'string' && a.hex.toLowerCase() === hex);
+    const row = snapshot?.ac.find(a => String(a.hex).toLowerCase() === hex);
     if (!snapshot || !row) return null;
     const position = fresh(row, snapshot.now);
-    return position && positionFitsRoute(position, route.departure, route.arrival)
+    return position && !namesOtherFlight(flightNumber, position.callsign) && !airborneTooEarly(position, route)
+        && positionFitsRoute(position, route.departure, route.arrival)
         ? { aircraft: row, snapshotTime: snapshot.now, provider: 'adsb.lol', matchedBy: 'aircraft' } : null;
 }
 
 /**
- * Failover 2: search the sky along the route for this airline's aircraft, then confirm each
- * candidate's callsign flies this exact airport pair in the pinned CC0 route data. Accepts
- * only a single confirmed match.
+ * Failover 2: search the sky at the flight's expected position for this airline's aircraft.
+ * Needs schedule times: a candidate must be about as far along the route as the clock says,
+ * which separates two same-airline flights on one route. The schedule's tail number decides
+ * when present; otherwise the candidate's callsign must fly this exact airport pair in the
+ * pinned CC0 route data. Only a single match is accepted, never a guess between several.
  */
-async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [string, string], requireAirborne: boolean, registration: string | null = null): Promise<Observation | null> {
+async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [string, string], registration: string | null): Promise<Observation | null> {
     const callsign = operatingCallsign(flightNumber);
     const { latitude: a, longitude: b } = route.departure;
     const { latitude: c, longitude: d } = route.arrival;
-    if (!callsign || a == null || b == null || c == null || d == null) return null;
-    const airline = callsign.slice(0, 3);
-    const direct = distanceKm(a, b, c, d);
     const dep = Date.parse(route.departure.actualTime ?? route.departure.estimatedTime ?? route.departure.scheduledTime ?? '');
     const arr = Date.parse(route.arrival.estimatedTime ?? route.arrival.scheduledTime ?? '');
-    const fractions = new Set<number>();
-    // One request at the expected position when times are known (adsb.lol rate-limits per IP); otherwise spread along the route.
-    if (Number.isFinite(dep) && Number.isFinite(arr) && arr > dep) fractions.add(Math.round(Math.max(0.05, Math.min(0.95, (Date.now() - dep) / (arr - dep))) * 20) / 20);
-    else if (direct <= 900) fractions.add(0.5);
-    else [0.2, 0.5, 0.8].forEach(f => fractions.add(f));
-    const points = [...fractions].slice(0, 3).map(f => ({ lat: a + (c - a) * f, lon: b + (d - b) * f }));
-    const snapshots = await Promise.all(points.map(p => adsbLol(`point/${p.lat.toFixed(3)}/${p.lon.toFixed(3)}/250`)));
-    const candidates = new Map<string, { row: AdsbAircraft; snapshotTime: number; callsign: string }>();
-    for (const snapshot of snapshots) {
-        for (const row of snapshot?.ac ?? []) {
-            const cs = typeof row.flight === 'string' ? row.flight.trim().toUpperCase() : '';
-            if (!cs.startsWith(airline) || typeof row.hex !== 'string') continue;
-            const position = fresh(row, snapshot!.now);
-            if (!position || (requireAirborne && position.onGround !== false) || !positionFitsRoute(position, route.departure, route.arrival)) continue;
-            candidates.set(row.hex.toLowerCase(), { row, snapshotTime: snapshot!.now, callsign: cs });
-        }
+    if (!callsign || a == null || b == null || c == null || d == null || !Number.isFinite(dep) || !Number.isFinite(arr) || arr <= dep) return null;
+    const expected = (Date.now() - dep) / (arr - dep);
+    if (expected < 0 || expected > 1.1) return null;
+    const point = interpolatePosition(a, b, c, d, Math.max(0.05, Math.min(0.95, expected)));
+    const snapshot = await adsbLol(`point/${point.lat.toFixed(3)}/${point.lng.toFixed(3)}/250`);
+    if (!snapshot) return null;
+    const airline = callsign.slice(0, 3);
+    const tail = registration?.replace(/-/g, '').toUpperCase() ?? null;
+    const candidates: Array<{ row: AdsbAircraft; callsign: string; tailMatch: boolean }> = [];
+    for (const row of snapshot.ac) {
+        const cs = typeof row.flight === 'string' ? row.flight.trim().toUpperCase() : '';
+        if (!cs.startsWith(airline) || namesOtherFlight(flightNumber, cs)) continue;
+        const position = fresh(row, snapshot.now);
+        if (!position || airborneTooEarly(position, route) || position.onGround !== false || !positionFitsRoute(position, route.departure, route.arrival)) continue;
+        const progress = progressFromPosition(position, route.departure, route.arrival);
+        if (progress === null || Math.abs(progress / 100 - expected) > 0.2) continue;
+        const rowTail = typeof row.r === 'string' ? row.r.replace(/-/g, '').toUpperCase() : null;
+        if (tail && rowTail && rowTail !== tail) continue; // a different known airframe is not this flight
+        candidates.push({ row, callsign: cs, tailMatch: !!tail && rowTail === tail });
     }
-    if (!candidates.size) return null;
-    // The schedule's tail number is direct evidence: an on-route aircraft carrying it is this flight.
-    const reg = registration?.replace(/-/g, '').toUpperCase();
-    const byTail = reg ? [...candidates.values()].filter(c => typeof c.row.r === 'string' && c.row.r.replace(/-/g, '').toUpperCase() === reg) : [];
-    if (byTail.length === 1) return { aircraft: byTail[0].row, snapshotTime: byTail[0].snapshotTime, provider: 'adsb.lol', matchedBy: 'aircraft' };
-    if (candidates.size > 12) return null;
+    const byTail = candidates.filter(x => x.tailMatch);
+    if (byTail.length === 1) return { aircraft: byTail[0].row, snapshotTime: snapshot.now, provider: 'adsb.lol', matchedBy: 'aircraft' };
+    if (!candidates.length || candidates.length > 6) return null;
     const signal = AbortSignal.timeout(3_000);
-    const confirmed: Array<{ row: AdsbAircraft; snapshotTime: number }> = [];
-    for (const candidate of candidates.values()) {
+    const confirmed = [];
+    for (const candidate of candidates) {
         const candidateCodes = await getCallsignRouteCodes(candidate.callsign, signal).catch(() => null);
         if (candidateCodes && candidateCodes[0] === codes[0] && candidateCodes[1] === codes[1]) confirmed.push(candidate);
     }
     return confirmed.length === 1
-        ? { aircraft: confirmed[0].row, snapshotTime: confirmed[0].snapshotTime, provider: 'adsb.lol', matchedBy: 'route' } : null;
+        ? { aircraft: confirmed[0].row, snapshotTime: snapshot.now, provider: 'adsb.lol', matchedBy: 'route' } : null;
 }
 
 async function lookup(flightNumber: string): Promise<FlightStatus> {
@@ -401,18 +420,16 @@ async function lookup(flightNumber: string): Promise<FlightStatus> {
     const schedule = await schedulePromise;
     const scheduleIsCurrent = !!schedule && !schedule.historicalFallback && ['Scheduled', 'Active', 'Delayed'].includes(schedule.flight.status ?? '');
 
-    if (!observation && scheduleIsCurrent && schedule.flight.departure && schedule.flight.arrival) {
+    const ambiguous = positionError instanceof FlightLookupError && positionError.message.startsWith('More than one aircraft');
+    if (!observation && !ambiguous && scheduleIsCurrent && schedule.flight.departure && schedule.flight.arrival) {
         const route = { departure: schedule.flight.departure, arrival: schedule.flight.arrival };
         if (inTripWindow(route) && hasBudget()) {
-            if (schedule.icao24) observation = await findByAircraftId(schedule.icao24, route);
-            if (!observation && schedule.routeCodes && hasBudget()) observation = await findAlongRoute(flightNumber, route, schedule.routeCodes, false, schedule.flight.aircraft?.registration ?? null);
+            if (schedule.icao24) observation = await findByAircraftId(flightNumber, schedule.icao24, route);
+            if (!observation && schedule.routeCodes && hasBudget()) observation = await findAlongRoute(flightNumber, route, schedule.routeCodes, schedule.flight.aircraft?.registration ?? null);
         }
     }
+    // Without a schedule there is no flight-specific identity evidence, so the usual route is shown without guessing a plane.
     const reference = !schedule ? await referencePromise : null;
-    if (!observation && !schedule && reference && hasBudget()) {
-        const route = { departure: { ...flight.departure, ...reference.departure }, arrival: { ...flight.arrival, ...reference.arrival } };
-        observation = await findAlongRoute(flightNumber, route, reference.codes, true);
-    }
 
     let position: ReturnType<typeof normalizeAircraft> | null = null;
     if (observation) {
@@ -433,7 +450,7 @@ async function lookup(flightNumber: string): Promise<FlightStatus> {
                 : `Aircraft matched by airline and route. It is flying under radio callsign ${position.callsign}.`);
         }
         if (position.onGround === false && flight.status === 'Scheduled') flight.status = 'Active';
-    } else if (!appliedSchedule && !reference) {
+    } else if (!appliedSchedule && !(reference && !position)) {
         if (positionError instanceof FlightLookupError) throw positionError;
         if (observation) throw new FlightLookupError('NOT_OBSERVED', 'No recent aircraft position was found.');
         throw new FlightLookupError('PROVIDERS_UNAVAILABLE', 'Flight data is temporarily unavailable.');
@@ -458,15 +475,13 @@ async function lookup(flightNumber: string): Promise<FlightStatus> {
             }
         } catch { /* Reference data is optional; retain the validated live position. */ }
     }
-    if (!appliedSchedule && reference && !flight.dataSources.route) {
+    if (!appliedSchedule && reference && !position && !flight.dataSources.route) {
         Object.assign(flight.departure, reference.departure);
         Object.assign(flight.arrival, reference.arrival);
         flight.dataSources.route = 'Virtual Radar Server (CC0 reference)';
         flight.dataQuality.routeConfidence = 'callsign';
         flight.airline ??= airlineFromCallsign(plainCallsign ?? '');
-        flight.dataQuality.warnings.push(position
-            ? 'Route comes from reference data for this flight number and was matched to a live aircraft.'
-            : 'Route comes from reference data for this flight number. It is the usual route, not a confirmed trip for today.');
+        flight.dataQuality.warnings.push('Route comes from reference data for this flight number. It is the usual route, not a confirmed trip for today.');
     }
     if (appliedSchedule) {
         flight.dataSources.route = 'aviationstack';
@@ -482,7 +497,7 @@ async function lookup(flightNumber: string): Promise<FlightStatus> {
         }
     }
     const departedAt = Date.parse(flight.departure.actualTime ?? flight.departure.estimatedTime ?? flight.departure.scheduledTime ?? '');
-    if (!position && flight.liveData.remainingTime === null && (flight.status === 'Active' || flight.status === 'Delayed')
+    if (flight.liveData.remainingTime === null && position?.onGround !== true && (flight.status === 'Active' || flight.status === 'Delayed')
         && Number.isFinite(departedAt) && departedAt <= Date.now()) {
         flight.liveData.remainingTime = remainingTimeFromEstimate(flight.arrival.scheduledTime, flight.status);
         if (flight.liveData.remainingTime) flight.dataQuality.warnings.push('Time remaining is based on the scheduled arrival.');
