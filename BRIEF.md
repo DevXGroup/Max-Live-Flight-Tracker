@@ -41,6 +41,7 @@ confirmed route search, and AviationStack times are no longer off by the airport
 offset. With no live position the card still shows the schedule or the usual route.
 Live check: BA460 (flying as BAW46EZ) and BA458 (BAW4MJ) tracked on the map. See
 `docs/FLIGHT-DATA-CONTRACT.md` "Failover order".
+Live on `flight.devxgroup.io` from `a243b26` (PR #40), verified on the public site with BA457 and BA460.
 
 ## Earlier state (2026-11-10)
 
