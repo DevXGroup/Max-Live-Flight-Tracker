@@ -81,7 +81,7 @@ adsb.fi is the automatic backup feed for every adsb.lol call (callsign, aircraft
 area search), used only when adsb.lol errors, times out or rate-limits. Owner decision
 2026-12-15: the site is free, ad-free, low-traffic and mostly personal, which fits adsb.fi's
 "personal, non-commercial use only" terms. Calls are spaced to their 1 request per second
-limit, a 429 starts a cooldown, and the map credits adsb.fi with a link whenever it supplied
+limit (per server process; separate serverless instances do not share the limiter), a 429 starts a cooldown, every fallback request stops at a 14 second lookup deadline, and the map credits adsb.fi with a link whenever it supplied
 the position. airplanes.live stays opt-in through `FLIGHT_POSITION_PROVIDERS`.
 adsb.lol `routeset` still returned an empty 201 on 2026-12-15, so it is not used.
 

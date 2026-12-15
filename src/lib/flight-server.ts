@@ -39,7 +39,11 @@ async function fetchAdsb(provider: string, callsign: string, timeoutMs: number) 
     };
     const url = urls[provider];
     if (!url) return { now: Date.now(), ac: [] };
-    if (provider === 'adsb.fi' && !(await adsbFiSlot())) throw new Error('position provider busy');
+    if (provider === 'adsb.fi') {
+        const asked = Date.now();
+        if (!(await adsbFiSlot(timeoutMs - 500))) throw new Error('position provider busy');
+        timeoutMs -= Date.now() - asked; // waiting for the slot spends the same budget
+    }
     const response = await timedFetch(url, { headers: { Accept: 'application/json' } }, timeoutMs);
     if (response.status === 429) {
         setCooldown(provider, response.headers.get('retry-after'));
@@ -62,14 +66,22 @@ function providers(): string[] {
     return ['adsb.lol', 'adsb.fi', ...opted];
 }
 
-// adsb.fi allows 1 request per second per IP; space our calls and skip rather than queue long.
-let adsbFiNextSlot = 0;
-async function adsbFiSlot(): Promise<boolean> {
-    const wait = adsbFiNextSlot - Date.now();
-    if (wait > 1_500) return false;
-    adsbFiNextSlot = Math.max(Date.now(), adsbFiNextSlot) + 1_100;
-    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
-    return true;
+// adsb.fi allows 1 request per second per IP. Callers take turns; spacing counts from the
+// actual dispatch, the cooldown is rechecked after waiting, and a long wait is skipped.
+// Per process only: separate serverless instances do not share this limiter.
+let adsbFiLastDispatch = 0;
+let adsbFiTurn: Promise<unknown> = Promise.resolve();
+function adsbFiSlot(maxWaitMs: number): Promise<boolean> {
+    const turn = adsbFiTurn.then(async () => {
+        const wait = adsbFiLastDispatch + 1_100 - Date.now();
+        if (wait > Math.min(1_500, maxWaitMs)) return false;
+        if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+        if ((providerCooldowns.get('adsb.fi') ?? 0) > Date.now()) return false;
+        adsbFiLastDispatch = Date.now();
+        return true;
+    });
+    adsbFiTurn = turn.catch(() => undefined);
+    return turn;
 }
 
 function airlineFromCallsign(callsign: string): string | null {
@@ -328,16 +340,19 @@ type FeedQuery = { kind: 'hex'; hex: string } | { kind: 'point'; lat: number; lo
 type FeedSnapshot = { now: number; ac: AdsbAircraft[]; provider: string };
 
 /** Aircraft-id or area query: adsb.lol first, adsb.fi when adsb.lol is down or rate-limited. */
-async function liveFeed(query: FeedQuery): Promise<FeedSnapshot | null> {
+async function liveFeed(query: FeedQuery, deadline: number): Promise<FeedSnapshot | null> {
     const feeds: Array<[string, string]> = query.kind === 'hex'
         ? [['adsb.lol', `https://api.adsb.lol/v2/hex/${query.hex}`], ['adsb.fi', `https://opendata.adsb.fi/api/v2/hex/${query.hex}`]]
         : [['adsb.lol', `https://api.adsb.lol/v2/point/${query.lat.toFixed(3)}/${query.lon.toFixed(3)}/250`],
            ['adsb.fi', `https://opendata.adsb.fi/api/v3/lat/${query.lat.toFixed(3)}/lon/${query.lon.toFixed(3)}/dist/250`]];
     for (const [provider, url] of feeds) {
         if ((providerCooldowns.get(provider) ?? 0) > Date.now()) continue;
-        if (provider === 'adsb.fi' && !(await adsbFiSlot())) continue;
+        if (deadline - Date.now() < 800) break;
+        if (provider === 'adsb.fi' && !(await adsbFiSlot(deadline - Date.now() - 800))) continue;
+        const timeout = Math.min(FALLBACK_TIMEOUT_MS, deadline - Date.now());
+        if (timeout < 500) break;
         try {
-            const response = await timedFetch(url, { headers: { Accept: 'application/json' } }, FALLBACK_TIMEOUT_MS);
+            const response = await timedFetch(url, { headers: { Accept: 'application/json' } }, timeout);
             if (response.status === 429) { setCooldown(provider, response.headers.get('retry-after')); continue; }
             if (!response.ok) continue;
             const snapshot = parseAdsbSnapshot(await response.json());
@@ -379,9 +394,9 @@ function inTripWindow(route: RouteEnds, nowMs = Date.now()): boolean {
  * search misses them. The aircraft must sit on this route to be accepted, since the same
  * airframe flies other legs the same day.
  */
-async function findByAircraftId(flightNumber: string, hex: string, route: RouteEnds): Promise<Observation | null> {
+async function findByAircraftId(flightNumber: string, hex: string, route: RouteEnds, deadline: number): Promise<Observation | null> {
     if (!/^[a-f0-9]{6}$/.test(hex)) return null;
-    const snapshot = await liveFeed({ kind: 'hex', hex });
+    const snapshot = await liveFeed({ kind: 'hex', hex }, deadline);
     const row = snapshot?.ac.find(a => String(a.hex).toLowerCase() === hex);
     if (!snapshot || !row) return null;
     const position = fresh(row, snapshot.now);
@@ -397,7 +412,7 @@ async function findByAircraftId(flightNumber: string, hex: string, route: RouteE
  * when present; otherwise the candidate's callsign must fly this exact airport pair in the
  * pinned CC0 route data. Only a single match is accepted, never a guess between several.
  */
-async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [string, string], registration: string | null): Promise<Observation | null> {
+async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [string, string], registration: string | null, deadline: number): Promise<Observation | null> {
     const callsign = operatingCallsign(flightNumber);
     const { latitude: a, longitude: b } = route.departure;
     const { latitude: c, longitude: d } = route.arrival;
@@ -407,7 +422,7 @@ async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [st
     const expected = (Date.now() - dep) / (arr - dep);
     if (expected < 0 || expected > 1.1) return null;
     const point = interpolatePosition(a, b, c, d, Math.max(0.05, Math.min(0.95, expected)));
-    const snapshot = await liveFeed({ kind: 'point', lat: point.lat, lon: point.lng });
+    const snapshot = await liveFeed({ kind: 'point', lat: point.lat, lon: point.lng }, deadline);
     if (!snapshot) return null;
     const airline = callsign.slice(0, 3);
     const tail = registration?.replace(/-/g, '').toUpperCase() ?? null;
@@ -426,7 +441,9 @@ async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [st
     const byTail = candidates.filter(x => x.tailMatch);
     if (byTail.length === 1) return { aircraft: byTail[0].row, snapshotTime: snapshot.now, provider: snapshot.provider, matchedBy: 'aircraft' };
     if (!candidates.length || candidates.length > 6) return null;
-    const signal = AbortSignal.timeout(3_000);
+    const confirmMs = Math.min(3_000, deadline - Date.now());
+    if (confirmMs < 300) return null;
+    const signal = AbortSignal.timeout(confirmMs);
     const confirmed = [];
     for (const candidate of candidates) {
         const candidateCodes = await getCallsignRouteCodes(candidate.callsign, signal).catch(() => null);
@@ -440,6 +457,8 @@ async function lookup(flightNumber: string): Promise<FlightStatus> {
     const started = Date.now();
     // Failovers run only with enough budget left to finish inside the browser's 18 second timeout.
     const hasBudget = () => Date.now() - started < 8_500;
+    // Hard stop for every fallback request, leaving margin under the browser's 18 second timeout.
+    const deadline = started + 14_000;
     const schedulePromise = getSchedule(flightNumber);
     const plainCallsign = operatingCallsign(flightNumber);
     const referencePromise = plainCallsign ? getReferenceRouteForFlight(plainCallsign).catch(() => null) : Promise.resolve(null);
@@ -454,8 +473,8 @@ async function lookup(flightNumber: string): Promise<FlightStatus> {
     if (!observation && !ambiguous && scheduleIsCurrent && schedule.flight.departure && schedule.flight.arrival) {
         const route = { departure: schedule.flight.departure, arrival: schedule.flight.arrival };
         if (inTripWindow(route) && hasBudget()) {
-            if (schedule.icao24) observation = await findByAircraftId(flightNumber, schedule.icao24, route);
-            if (!observation && schedule.routeCodes && hasBudget()) observation = await findAlongRoute(flightNumber, route, schedule.routeCodes, schedule.flight.aircraft?.registration ?? null);
+            if (schedule.icao24) observation = await findByAircraftId(flightNumber, schedule.icao24, route, deadline);
+            if (!observation && schedule.routeCodes && hasBudget()) observation = await findAlongRoute(flightNumber, route, schedule.routeCodes, schedule.flight.aircraft?.registration ?? null, deadline);
         }
     }
     // Without a schedule there is no flight-specific identity evidence, so the usual route is shown without guessing a plane.
