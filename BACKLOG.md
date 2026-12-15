@@ -16,12 +16,6 @@ todos:
     title: "Add basic uptime or error monitoring for the live site"
     why: "The public site needs a useful provider-error/lookup health alert beyond homepage availability. A green homepage does not prove fresh aircraft observations. Do not add tracking or paid monitoring without a scoped decision."
     owner: max
-  - id: independent-free-fallback
-    priority: P2
-    title: "Evaluate a permission-cleared independent free observation fallback"
-    why: "2026-12-15: adsb.lol returned 429 under repeated lookups, so a second feed matters. adsb.fi README says personal, non-commercial use only; ask adsb.fi before enabling it by default. FlyItalyADSB terms allow Free commercial use and server caching, but onboarding needs a separate account/key and current plan/license verification. No account, contact, spend or key change was performed. Default adsb.lol remains best effort; process-local caches are not a distributed quota guarantee."
-    where: "docs/research/2026-11-09-perplexity-flight-data.md"
-    owner: max
   - id: dev-linter-minimatch-advisory
     priority: P2
     title: "Update the linter chain when a compatible minimatch fix is released"
@@ -45,6 +39,11 @@ todos:
     where: "src/components/FlightCard.tsx"
     owner: claude
 completed:
+  - id: independent-free-fallback
+    done: 2026-12-15
+    title: "Automatic second live feed"
+    outcome: "adsb.fi is now the automatic backup when adsb.lol fails or rate-limits (Max's call: low-traffic, mostly personal use fits its non-commercial terms). 1 req/s spacing, 429 cooldown, map credit with link."
+    docs: "docs/FLIGHT-DATA-CONTRACT.md"
   - id: callsign-mismatch-failover
     done: 2026-12-15
     title: "Find flights whose radio callsign differs from the flight number, fix AviationStack local times"

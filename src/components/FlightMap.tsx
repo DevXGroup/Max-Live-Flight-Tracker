@@ -125,6 +125,7 @@ export default function FlightMap({ flight, onRefresh }: FlightMapProps) {
         || isFlightPositionStale(flight.dataQuality.positionUpdatedAt)
     );
     const hasAdsbLolSource = positionSource.toLowerCase().includes('adsb.lol');
+    const hasAdsbFiSource = positionSource.toLowerCase().includes('adsb.fi');
     const routeLabel = flight.dataQuality.routeConfidence === 'schedule'
         ? 'Scheduled route'
         : flight.dataQuality.routeConfidence === 'callsign'
@@ -227,6 +228,11 @@ export default function FlightMap({ flight, onRefresh }: FlightMapProps) {
                 {hasVrsReference && (
                     <p>
                         Route reference: <a className="underline hover:text-white" href="https://github.com/vradarserver/standing-data" target="_blank" rel="noreferrer">Virtual Radar standing data</a>, licensed <a className="underline hover:text-white" href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noreferrer">CC0</a>.
+                    </p>
+                )}
+                {hasAdsbFiSource && (
+                    <p>
+                        Position data from <a className="underline hover:text-white" href="https://adsb.fi/" target="_blank" rel="noreferrer">adsb.fi</a>.
                     </p>
                 )}
                 {hasAdsbLolSource && (

@@ -77,8 +77,12 @@ and wall times skipped by a DST jump become null rather than a wrong instant.
 Fallbacks run only while under 8.5 seconds of the lookup budget, so the browser's 18
 second timeout is never hit. adsb.lol rate-limits per IP (429 seen in testing); a 429
 starts a cooldown and the schedule or reference result is still returned.
-adsb.fi stays opt-in through `FLIGHT_POSITION_PROVIDERS`: its README says "personal,
-non-commercial use only", which does not clearly cover a public site.
+adsb.fi is the automatic backup feed for every adsb.lol call (callsign, aircraft id and
+area search), used only when adsb.lol errors, times out or rate-limits. Owner decision
+2026-12-15: the site is free, ad-free, low-traffic and mostly personal, which fits adsb.fi's
+"personal, non-commercial use only" terms. Calls are spaced to their 1 request per second
+limit, a 429 starts a cooldown, and the map credits adsb.fi with a link whenever it supplied
+the position. airplanes.live stays opt-in through `FLIGHT_POSITION_PROVIDERS`.
 adsb.lol `routeset` still returned an empty 201 on 2026-12-15, so it is not used.
 
 ## Boundaries and reliability

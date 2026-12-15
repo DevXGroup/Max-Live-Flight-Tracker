@@ -14,7 +14,7 @@ export default function DataAndPrivacyPage() {
           <section>
             <h2 className="text-lg font-semibold text-white">When you search</h2>
             <p className="mt-2">The flight number you enter is sent to this app’s server. For the standard live lookup, the server asks <a className="text-blue-300 underline" href="https://www.adsb.lol/" target="_blank" rel="noreferrer">adsb.lol</a> for aircraft observations. The app may also use a pinned <a className="text-blue-300 underline" href="https://github.com/vradarserver/standing-data" target="_blank" rel="noreferrer">Virtual Radar Server reference file</a> to suggest an unconfirmed route. A suggested route is not a confirmed current trip or airline schedule.</p>
-            <p className="mt-2">The app can also use AviationStack for trip details, or adsb.fi and airplanes.live for aircraft observations, when the operator enables those services.</p>
+            <p className="mt-2">If adsb.lol is unavailable, the server asks <a className="text-blue-300 underline" href="https://adsb.fi/" target="_blank" rel="noreferrer">adsb.fi</a> instead. The app can also use AviationStack for trip details, or airplanes.live for aircraft observations, when the operator enables those services.</p>
           </section>
 
           <section>

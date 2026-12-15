@@ -137,6 +137,7 @@ export default function GlobeMap({ flight }: GlobeMapProps) {
         || isFlightPositionStale(flight.dataQuality.positionUpdatedAt)
     );
     const hasAdsbLolSource = positionSource.toLowerCase().includes('adsb.lol');
+    const hasAdsbFiSource = positionSource.toLowerCase().includes('adsb.fi');
 
     if (!mounted) return null;
 
@@ -203,6 +204,11 @@ export default function GlobeMap({ flight }: GlobeMapProps) {
                 )}
                 {!currentPosition && routeKnown && <p>Showing the available route.</p>}
                 {!currentPosition && !routeKnown && <p>No flight location is available.</p>}
+                {hasAdsbFiSource && (
+                    <p className="mt-1">
+                        Position data from <a className="underline hover:text-white" href="https://adsb.fi/" target="_blank" rel="noreferrer">adsb.fi</a>.
+                    </p>
+                )}
                 {hasAdsbLolSource && (
                     <p className="mt-1">
                         Data from <a className="underline hover:text-white" href="https://www.adsb.lol/" target="_blank" rel="noreferrer">adsb.lol</a> is shared under the <a className="underline hover:text-white" href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noreferrer">Open Data Commons ODbL</a>.

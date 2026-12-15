@@ -39,6 +39,7 @@ async function fetchAdsb(provider: string, callsign: string, timeoutMs: number) 
     };
     const url = urls[provider];
     if (!url) return { now: Date.now(), ac: [] };
+    if (provider === 'adsb.fi' && !(await adsbFiSlot())) throw new Error('position provider busy');
     const response = await timedFetch(url, { headers: { Accept: 'application/json' } }, timeoutMs);
     if (response.status === 429) {
         setCooldown(provider, response.headers.get('retry-after'));
@@ -51,10 +52,24 @@ async function fetchAdsb(provider: string, callsign: string, timeoutMs: number) 
     return snapshot;
 }
 
+/**
+ * adsb.lol first; adsb.fi is the automatic backup when adsb.lol fails or rate-limits
+ * (owner decision 2026-12-15: low-traffic, free, mostly personal use). airplanes.live only on opt-in.
+ */
 function providers(): string[] {
-    const allowed = new Set(['adsb.fi', 'airplanes.live']);
+    const allowed = new Set(['airplanes.live']);
     const opted = (process.env.FLIGHT_POSITION_PROVIDERS ?? '').split(',').map(x => x.trim()).filter(x => allowed.has(x));
-    return ['adsb.lol', ...opted];
+    return ['adsb.lol', 'adsb.fi', ...opted];
+}
+
+// adsb.fi allows 1 request per second per IP; space our calls and skip rather than queue long.
+let adsbFiNextSlot = 0;
+async function adsbFiSlot(): Promise<boolean> {
+    const wait = adsbFiNextSlot - Date.now();
+    if (wait > 1_500) return false;
+    adsbFiNextSlot = Math.max(Date.now(), adsbFiNextSlot) + 1_100;
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    return true;
 }
 
 function airlineFromCallsign(callsign: string): string | null {
@@ -92,6 +107,8 @@ async function getPosition(flightNumber: string) {
                 break;
             }
         }
+        // A backup feed is for outages, not a second opinion: stop once one feed answered.
+        if (anySuccessful) break;
     }
     if (!anySuccessful) throw new FlightLookupError('PROVIDERS_UNAVAILABLE', 'Live flight data is temporarily unavailable.');
     throw new FlightLookupError('NOT_OBSERVED', `No recent position was found for ${flightNumber}. This does not mean the flight is cancelled.`);
@@ -307,17 +324,29 @@ function operatingCallsign(flightNumber: string): string | null {
     return icao && icao.length === 3 ? `${icao}${m[2]}` : null;
 }
 
-async function adsbLol(path: string): Promise<{ now: number; ac: AdsbAircraft[] } | null> {
-    if ((providerCooldowns.get('adsb.lol') ?? 0) > Date.now()) return null;
-    try {
-        const response = await timedFetch(`https://api.adsb.lol/v2/${path}`, { headers: { Accept: 'application/json' } }, FALLBACK_TIMEOUT_MS);
-        if (response.status === 429) { setCooldown('adsb.lol', response.headers.get('retry-after')); return null; }
-        if (!response.ok) return null;
-        const snapshot = parseAdsbSnapshot(await response.json());
-        if (!snapshot) return null;
-        // Keep only well-formed rows so a null or partial entry cannot crash a fallback.
-        return { now: snapshot.now, ac: snapshot.ac.filter(row => !!row && typeof row === 'object' && typeof row.hex === 'string' && /^[a-f0-9]{6}$/i.test(row.hex)) };
-    } catch { return null; }
+type FeedQuery = { kind: 'hex'; hex: string } | { kind: 'point'; lat: number; lon: number };
+type FeedSnapshot = { now: number; ac: AdsbAircraft[]; provider: string };
+
+/** Aircraft-id or area query: adsb.lol first, adsb.fi when adsb.lol is down or rate-limited. */
+async function liveFeed(query: FeedQuery): Promise<FeedSnapshot | null> {
+    const feeds: Array<[string, string]> = query.kind === 'hex'
+        ? [['adsb.lol', `https://api.adsb.lol/v2/hex/${query.hex}`], ['adsb.fi', `https://opendata.adsb.fi/api/v2/hex/${query.hex}`]]
+        : [['adsb.lol', `https://api.adsb.lol/v2/point/${query.lat.toFixed(3)}/${query.lon.toFixed(3)}/250`],
+           ['adsb.fi', `https://opendata.adsb.fi/api/v3/lat/${query.lat.toFixed(3)}/lon/${query.lon.toFixed(3)}/dist/250`]];
+    for (const [provider, url] of feeds) {
+        if ((providerCooldowns.get(provider) ?? 0) > Date.now()) continue;
+        if (provider === 'adsb.fi' && !(await adsbFiSlot())) continue;
+        try {
+            const response = await timedFetch(url, { headers: { Accept: 'application/json' } }, FALLBACK_TIMEOUT_MS);
+            if (response.status === 429) { setCooldown(provider, response.headers.get('retry-after')); continue; }
+            if (!response.ok) continue;
+            const snapshot = parseAdsbSnapshot(await response.json());
+            if (!snapshot) continue;
+            // Keep only well-formed rows so a null or partial entry cannot crash a fallback.
+            return { provider, now: snapshot.now, ac: snapshot.ac.filter(row => !!row && typeof row === 'object' && typeof row.hex === 'string' && /^[a-f0-9]{6}$/i.test(row.hex)) };
+        } catch { /* try the next feed */ }
+    }
+    return null;
 }
 
 /** A plain numeric callsign (BAW455) names its own flight; if it is not this one, the plane is on another leg. */
@@ -351,13 +380,14 @@ function inTripWindow(route: RouteEnds, nowMs = Date.now()): boolean {
  * airframe flies other legs the same day.
  */
 async function findByAircraftId(flightNumber: string, hex: string, route: RouteEnds): Promise<Observation | null> {
-    const snapshot = await adsbLol(`hex/${hex}`);
+    if (!/^[a-f0-9]{6}$/.test(hex)) return null;
+    const snapshot = await liveFeed({ kind: 'hex', hex });
     const row = snapshot?.ac.find(a => String(a.hex).toLowerCase() === hex);
     if (!snapshot || !row) return null;
     const position = fresh(row, snapshot.now);
     return position && !namesOtherFlight(flightNumber, position.callsign) && !airborneTooEarly(position, route)
         && positionFitsRoute(position, route.departure, route.arrival)
-        ? { aircraft: row, snapshotTime: snapshot.now, provider: 'adsb.lol', matchedBy: 'aircraft' } : null;
+        ? { aircraft: row, snapshotTime: snapshot.now, provider: snapshot.provider, matchedBy: 'aircraft' } : null;
 }
 
 /**
@@ -377,7 +407,7 @@ async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [st
     const expected = (Date.now() - dep) / (arr - dep);
     if (expected < 0 || expected > 1.1) return null;
     const point = interpolatePosition(a, b, c, d, Math.max(0.05, Math.min(0.95, expected)));
-    const snapshot = await adsbLol(`point/${point.lat.toFixed(3)}/${point.lng.toFixed(3)}/250`);
+    const snapshot = await liveFeed({ kind: 'point', lat: point.lat, lon: point.lng });
     if (!snapshot) return null;
     const airline = callsign.slice(0, 3);
     const tail = registration?.replace(/-/g, '').toUpperCase() ?? null;
@@ -394,7 +424,7 @@ async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [st
         candidates.push({ row, callsign: cs, tailMatch: !!tail && rowTail === tail });
     }
     const byTail = candidates.filter(x => x.tailMatch);
-    if (byTail.length === 1) return { aircraft: byTail[0].row, snapshotTime: snapshot.now, provider: 'adsb.lol', matchedBy: 'aircraft' };
+    if (byTail.length === 1) return { aircraft: byTail[0].row, snapshotTime: snapshot.now, provider: snapshot.provider, matchedBy: 'aircraft' };
     if (!candidates.length || candidates.length > 6) return null;
     const signal = AbortSignal.timeout(3_000);
     const confirmed = [];
@@ -403,7 +433,7 @@ async function findAlongRoute(flightNumber: string, route: RouteEnds, codes: [st
         if (candidateCodes && candidateCodes[0] === codes[0] && candidateCodes[1] === codes[1]) confirmed.push(candidate);
     }
     return confirmed.length === 1
-        ? { aircraft: confirmed[0].row, snapshotTime: snapshot.now, provider: 'adsb.lol', matchedBy: 'route' } : null;
+        ? { aircraft: confirmed[0].row, snapshotTime: snapshot.now, provider: snapshot.provider, matchedBy: 'route' } : null;
 }
 
 async function lookup(flightNumber: string): Promise<FlightStatus> {
