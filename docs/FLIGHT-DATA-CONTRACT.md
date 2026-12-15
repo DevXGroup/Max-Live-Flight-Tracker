@@ -22,7 +22,7 @@ flowchart LR
 | `airline` | Matched operational record, or an explicitly identified carrier reference if implemented | Null if not known |
 | `departure/arrival.airport`, `.code`, `.latitude`, `.longitude` | Matching schedule/local airport coordinates; otherwise a geographically screened VRS reference route | A reference route is labeled unconfirmed. Unknown coordinates are null and no route line/airport marker is drawn |
 | `departure/arrival.timezone` | Provider IANA timezone where available | Null, not a fabricated fixed offset |
-| `departure/arrival.scheduledTime` | Offset-bearing schedule timestamp, normalized to ISO UTC | Null; never last contact or current time |
+| `departure/arrival.scheduledTime` | Schedule timestamp normalized to ISO UTC. AviationStack sends airport-local wall time labeled `+00:00`; that exact form is reinterpreted in the airport's IANA zone (2026-12-15) | Null; never last contact or current time |
 | `departure/arrival.estimatedTime` | Provider-reported estimate distinct from schedule and actual | Null; never current time plus two hours |
 | `departure/arrival.actualTime` | Provider-reported actual movement timestamp | Null; on-ground telemetry does not establish gate arrival |
 | `departure/arrival.terminal`, `.gate` | Matched operational record | Null and shown as unavailable |
@@ -31,7 +31,7 @@ flowchart LR
 | `aircraft.altitude` | ADS-B barometric altitude, feet; validated geometric fallback only where implemented | Null when unknown. A ground flag is not a measured altitude |
 | `aircraft.heading` | Existing key retained for compatibility, carrying ADS-B true ground track in degrees | UI labels this as direction/track, not measured aircraft heading |
 | `liveData.latitude`, `.longitude` | Validated finite observed decimal degrees | Null when only schedule is available; zero is a valid coordinate |
-| `liveData.progress`, `.remainingTime` | Only where the source and basis support an explicit result | Null without adequate evidence; a reference route alone does not justify a countdown or completion percentage |
+| `liveData.progress`, `.remainingTime` | Provider estimate first. With a live airborne position and both airports: progress from distance flown, time left from distance and ground speed (over 120 kt). Without a position: time to the scheduled arrival, only after departure. Each basis is named in a warning | Null without adequate evidence; a reference route alone does not justify a countdown or completion percentage |
 | `status` | Matched provider operational status, otherwise observed airborne/surface state | Surface is On Ground, not Landed. Empty coverage is not cancelled |
 | `dataSources` | Actual position, route and schedule sources used | Null for absent categories |
 | `dataQuality` | Original position timestamp, fetch timestamp, route confidence, missing paths and warnings | Cache reads must not reset observation age |
@@ -45,6 +45,33 @@ flowchart LR
 - Optional operational enrichment: AviationStack HTTPS `/v1/flights`, server-side key only, explicitly enabled account/use case. No automatic subscription, HTTP downgrade or new paid account.
 - Retired from the active call chain: Amadeus Self-Service test APIs and FlightAware HTML scraping. Historical source files remain for reference. Amadeus's official developer organization is deprecated/archived; the old test hostname failed DNS resolution. FlightAware returned 402 during the live audit, and scraping is not a supported JSON contract.
 - Not adopted: adsbdb route publication without the stated permission; adsb.lol routeset returned an empty response in the live probe. FlyItalyADSB is a promising eligible free fallback requiring separate account/key onboarding. No account was created.
+
+## Failover order (2026-12-15)
+
+Trigger: a BA Madrid to London flight showed only "Unavailable". Live checks found many
+airlines fly under radio callsigns unlike the flight number (BA460 flew as `BAW46EZ`,
+BA458 as `BAW4MJ`; easyJet, Ryanair and Iberia do the same), so the plain callsign search
+never matched, and AviationStack times were shifted by the airport's UTC offset.
+
+1. adsb.lol by callsign (flight number and its ICAO alias). Unchanged.
+2. AviationStack schedule (if configured). Times converted to true UTC.
+3. adsb.lol by the schedule's aircraft id (`icao24`). Accepted only inside the trip window
+   (90 minutes either side) and when the aircraft fits the route: airborne inside the
+   corridor and tracking toward arrival, or on the ground at one of the two airports.
+4. adsb.lol area search at the expected position along the route (one request when times
+   are known, up to three otherwise). An on-route aircraft with the schedule's tail number
+   wins; otherwise a candidate of the same airline must fly this exact airport pair in the
+   pinned VRS CC0 data, and only a single confirmed candidate is accepted.
+5. No schedule: the VRS reference route for the flight number (BA457 is `BAW457`
+   LEMD-EGLL) is returned with an "usual route, not confirmed for today" warning, plus
+   step 4 for airborne aircraft only. A wrong number with no reference still returns 404.
+
+Fallbacks run only while under 8.5 seconds of the lookup budget, so the browser's 18
+second timeout is never hit. adsb.lol rate-limits per IP (429 seen in testing); a 429
+starts a cooldown and the schedule or reference result is still returned.
+adsb.fi stays opt-in through `FLIGHT_POSITION_PROVIDERS`: its README says "personal,
+non-commercial use only", which does not clearly cover a public site.
+adsb.lol `routeset` still returned an empty 201 on 2026-12-15, so it is not used.
 
 ## Boundaries and reliability
 

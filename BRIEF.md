@@ -33,7 +33,16 @@ clean map and free data sources, no account or paywall.
 Not a product. No pricing, checkout, or monetization anywhere in the code. It's a free
 DevX Group side project.
 
-## Where things stand (2026-11-10)
+## Where things stand (2026-12-15)
+
+Flight lookups now survive airlines whose radio callsign differs from the flight number
+(BA, easyJet, Ryanair, Iberia): the plane is found by aircraft id, tail number or a
+confirmed route search, and AviationStack times are no longer off by the airport's UTC
+offset. With no live position the card still shows the schedule or the usual route.
+Live check: BA460 (flying as BAW46EZ) and BA458 (BAW4MJ) tracked on the map. See
+`docs/FLIGHT-DATA-CONTRACT.md` "Failover order".
+
+## Earlier state (2026-11-10)
 
 The replacement is live at `flight.devxgroup.io` from
 `dfc43013c499ff3faa9860967ce725ee1959fa6a`. It uses adsb.lol live observations, optional

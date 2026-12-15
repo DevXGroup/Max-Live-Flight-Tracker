@@ -81,6 +81,35 @@ async function getCsv(path: string, signal: AbortSignal): Promise<string | null>
     return csv;
 }
 
+/** VRS airport codes ([from, to], usually ICAO) for an exact operating callsign, or null. */
+export async function getCallsignRouteCodes(callsign: string, signal: AbortSignal): Promise<[string, string] | null> {
+    if (!/^[A-Z]{3}[0-9][A-Z0-9]{0,4}$/.test(callsign)) return null;
+    const prefix = callsign.slice(0, 3);
+    const routes = await getCsv(`routes/schema-01/${prefix[0]}/${prefix}-all.csv`, signal);
+    return routes ? getRouteAirportCodes(routes, callsign) : null;
+}
+
+/**
+ * Reference route for a flight number with no live position. Unconfirmed: it is the
+ * route this callsign has been seen on, not proof of today's service.
+ */
+export async function getReferenceRouteForFlight(
+    callsign: string,
+): Promise<{ departure: Partial<FlightAirport>; arrival: Partial<FlightAirport>; codes: [string, string] } | null> {
+    const signal = AbortSignal.timeout(3000);
+    try {
+        const codes = await getCallsignRouteCodes(callsign, signal);
+        if (!codes) return null;
+        const files = await Promise.all(codes.map(c => getCsv(`airports/schema-01/${c[0]}/${c.slice(0, 2)}.csv`, signal)));
+        if (!files[0] || !files[1]) return null;
+        const departure = parseReferenceAirport(files[0], codes[0]);
+        const arrival = parseReferenceAirport(files[1], codes[1]);
+        return departure && arrival ? { departure, arrival, codes } : null;
+    } catch {
+        return null;
+    }
+}
+
 export async function getReferenceRoute(
     callsign: string, latitude: number, longitude: number
 ): Promise<{ departure: Partial<FlightAirport>; arrival: Partial<FlightAirport> } | null> {

@@ -124,14 +124,105 @@ export function missingFlightFields(flight: FlightStatus): string[] {
     return missing;
 }
 
+/**
+ * AviationStack writes airport-local wall-clock times with a literal "+00:00" offset
+ * (live check 2026-12-15: BA457 "departed MAD 11:03+00:00, landed LHR 11:53+00:00",
+ * a 50 minute flight if read as UTC; UA1759 KOA 20:25 is the local evening departure).
+ * Reinterpret that exact form in the airport's IANA zone. A real "Z" or non-zero offset
+ * is trusted as written.
+ */
+export function providerLocalTimeToUtc(value: unknown, timezone: unknown): string | null {
+    if (typeof value !== 'string') return null;
+    const wall = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\+00:?00$/);
+    if (!wall || typeof timezone !== 'string' || !timezone) {
+        if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(value)) return null;
+        const date = new Date(value);
+        return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    }
+    const [, y, mo, d, h, mi, s] = wall;
+    const asUtc = Date.UTC(+y, +mo - 1, +d, +h, +mi, +(s ?? 0));
+    if (!Number.isFinite(asUtc)) return null;
+    try {
+        // Two passes settle the offset across a DST boundary.
+        let guess = asUtc;
+        for (let i = 0; i < 2; i++) guess = asUtc - zoneOffsetMs(guess, timezone);
+        return new Date(guess).toISOString();
+    } catch { return null; }
+}
+
+function zoneOffsetMs(instantMs: number, timezone: string): number {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(new Date(instantMs));
+    const f = Object.fromEntries(parts.map(p => [p.type, p.value]));
+    const local = Date.UTC(+f.year, +f.month - 1, +f.day, +f.hour, +f.minute, +f.second);
+    return local - Math.floor(instantMs / 1000) * 1000;
+}
+
+type Point = { latitude: number | null; longitude: number | null };
+const toRad = (d: number) => d * Math.PI / 180;
+export function distanceKm(aLat: number, aLon: number, bLat: number, bLon: number): number {
+    const dLat = toRad(bLat - aLat), dLon = toRad(bLon - aLon);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLon / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+function bearingDeg(aLat: number, aLon: number, bLat: number, bLon: number): number {
+    const dLon = toRad(bLon - aLon);
+    const y = Math.sin(dLon) * Math.cos(toRad(bLat));
+    const x = Math.cos(toRad(aLat)) * Math.sin(toRad(bLat)) - Math.sin(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.cos(dLon);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+/**
+ * True when an observed aircraft is plausibly flying this route right now: airborne inside
+ * the route corridor and tracking toward the arrival airport, or on the ground at one of
+ * the two airports. Used to accept a position found by aircraft id or area search, where
+ * the callsign does not prove the flight.
+ */
+export function positionFitsRoute(position: PositionSnapshot, departure: Point, arrival: Point): boolean {
+    const { latitude: a, longitude: b } = departure;
+    const { latitude: c, longitude: d } = arrival;
+    if (a == null || b == null || c == null || d == null) return false;
+    const direct = distanceKm(a, b, c, d);
+    if (direct < 20) return false;
+    const toDep = distanceKm(position.lat, position.lon, a, b);
+    const toArr = distanceKm(position.lat, position.lon, c, d);
+    if (position.onGround === true) return toDep <= 8 || toArr <= 8;
+    if (toDep + toArr > direct + Math.max(100, direct * 0.15)) return false;
+    if (position.heading === null || toArr < 60) return true;
+    const diff = Math.abs(((position.heading - bearingDeg(position.lat, position.lon, c, d)) + 540) % 360 - 180);
+    return diff <= 60;
+}
+
+/** Percent of the route flown, from a live position and both airport endpoints. */
+export function progressFromPosition(position: { lat: number; lon: number }, departure: Point, arrival: Point): number | null {
+    const { latitude: a, longitude: b } = departure;
+    const { latitude: c, longitude: d } = arrival;
+    if (a == null || b == null || c == null || d == null) return null;
+    const flown = distanceKm(a, b, position.lat, position.lon);
+    const left = distanceKm(position.lat, position.lon, c, d);
+    if (flown + left <= 0) return null;
+    return Math.round(Math.max(0, Math.min(100, flown / (flown + left) * 100)) * 10) / 10;
+}
+
+/** Time left at the current ground speed. Null when slow (taxi, holding) or the airport is unknown. */
+export function remainingTimeFromSpeed(position: { lat: number; lon: number; speed: number | null }, arrival: Point): string | null {
+    if (arrival.latitude == null || arrival.longitude == null || position.speed === null || position.speed < 120) return null;
+    const km = distanceKm(position.lat, position.lon, arrival.latitude, arrival.longitude);
+    return formatMinutes(Math.round(km / (position.speed * 1.852) * 60));
+}
+
+function formatMinutes(totalMinutes: number): string {
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
 export function remainingTimeFromEstimate(estimatedArrival: string | null, status: FlightStatus['status'], nowMs = Date.now()): string | null {
     if (!estimatedArrival || (status !== 'Active' && status !== 'Delayed')) return null;
     const arrivalMs = Date.parse(estimatedArrival);
     if (!Number.isFinite(arrivalMs) || arrivalMs <= nowMs) return null;
-    const totalMinutes = Math.floor((arrivalMs - nowMs) / 60_000);
-    const hours = Math.floor(totalMinutes / 60);
-    const minutes = totalMinutes % 60;
-    return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+    return formatMinutes(Math.floor((arrivalMs - nowMs) / 60_000));
 }
 
 export function withPosition(flight: FlightStatus, position: PositionSnapshot): FlightStatus {
