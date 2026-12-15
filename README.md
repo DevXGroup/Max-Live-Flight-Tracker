@@ -83,7 +83,7 @@ Keys stay on the server: the browser only talks to `src/app/api/flight/route.ts`
 | Schedule, gate, terminal (optional) | [AviationStack](https://aviationstack.com), your own key | Their terms |
 | Map tiles | [OpenStreetMap](https://www.openstreetmap.org/copyright) via Leaflet | ODbL |
 
-Community feeds are best effort: a flight over the ocean or far from receivers may show no live position. The full field-by-field contract is in [docs/FLIGHT-DATA-CONTRACT.md](docs/FLIGHT-DATA-CONTRACT.md), and the data flow is drawn in [docs/diagrams/flight-data-flow.png](docs/diagrams/flight-data-flow.png).
+When the radio callsign differs from the flight number (common for BA, easyJet, Ryanair, Iberia), the app finds the plane by the aircraft id or tail number from the schedule, or by searching along the route. With no schedule it still shows the usual route. Community feeds are best effort: a flight over the ocean or far from receivers may show no live position. The full field-by-field contract is in [docs/FLIGHT-DATA-CONTRACT.md](docs/FLIGHT-DATA-CONTRACT.md), and the data flow is drawn in [docs/diagrams/flight-data-flow.png](docs/diagrams/flight-data-flow.png).
 
 ## How it is built
 

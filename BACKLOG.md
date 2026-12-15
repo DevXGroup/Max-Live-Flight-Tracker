@@ -2,9 +2,9 @@
 project: max-live-flight-tracker
 name: Live Flight Tracker
 status: live
-updated: 2026-12-07
+updated: 2026-12-15
 health: healthy
-where_we_are: "Flight provider release dfc4301 is promoted and live. Exact-SHA CI, live SWA/WN/UAL lookups, and responsive visual checks passed. See docs/TEST-LEDGER.md."
+where_we_are: "2026-12-15: callsign-mismatch failovers (aircraft id, tail number, route search, reference route) and AviationStack local-time fix. Live BA460/BA458 tracked. See docs/FLIGHT-DATA-CONTRACT.md Failover order."
 todos:
   - id: oss-launch
     priority: P1
@@ -19,7 +19,7 @@ todos:
   - id: independent-free-fallback
     priority: P2
     title: "Evaluate a permission-cleared independent free observation fallback"
-    why: "FlyItalyADSB terms allow Free commercial use and server caching, but onboarding needs a separate account/key and current plan/license verification. No account, contact, spend or key change was performed. Default adsb.lol remains best effort; process-local caches are not a distributed quota guarantee."
+    why: "2026-12-15: adsb.lol returned 429 under repeated lookups, so a second feed matters. adsb.fi README says personal, non-commercial use only; ask adsb.fi before enabling it by default. FlyItalyADSB terms allow Free commercial use and server caching, but onboarding needs a separate account/key and current plan/license verification. No account, contact, spend or key change was performed. Default adsb.lol remains best effort; process-local caches are not a distributed quota guarantee."
     where: "docs/research/2026-11-09-perplexity-flight-data.md"
     owner: max
   - id: dev-linter-minimatch-advisory
@@ -38,7 +38,18 @@ todos:
     title: "Decide whether this stays a standalone free tool or folds into a bigger feature"
     why: "It works and is live, but has no monetization and no stated long-term purpose beyond 'useful side project.' Worth a deliberate call so it doesn't drift into unmaintained-but-public limbo."
     owner: max
+  - id: badge-early-delayed
+    priority: P3
+    title: "Card shows Early and Delayed badges together when departure was late but arrival is early"
+    why: "Seen on BA460 2026-12-15 after the time fix. Both are true (late departure, early arrival estimate) but read as a contradiction. Label which end each refers to."
+    where: "src/components/FlightCard.tsx"
+    owner: claude
 completed:
+  - id: callsign-mismatch-failover
+    done: 2026-12-15
+    title: "Find flights whose radio callsign differs from the flight number, fix AviationStack local times"
+    outcome: "BA flights showed Unavailable: BA flies as BAW46EZ-style callsigns and AviationStack times were shifted by the UTC offset. Added aircraft id, tail number and VRS-confirmed route-search failovers, reference-route minimum result, position-based progress and time left. 42 tests pass; live BA460/BA458 tracked locally. See docs/TEST-LEDGER.md."
+    docs: "docs/FLIGHT-DATA-CONTRACT.md"
   - id: flight-provider-repair-release
     done: 2026-11-10
     title: "Release the verified replacement flight data contract"
