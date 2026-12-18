@@ -33,6 +33,14 @@ clean map and free data sources, no account or paywall.
 Not a product. No pricing, checkout, or monetization anywhere in the code. It's a free
 DevX Group side project.
 
+## Where things stand (2026-12-18)
+
+Public endpoint hardening (audit `powerkit/docs/audits/2026-12-18-public-endpoint-abuse-audit.md`):
+the public debug route `/api/test` is deleted; `/api/flight` allows 20 lookups a minute per IP
+(`src/lib/rate-limit.ts`, per serverless instance, not shared); every page sends a CSP
+(OpenStreetMap tiles and unpkg icons allowed, `frame-ancestors 'none'`), `X-Frame-Options`,
+nosniff, `Referrer-Policy` and `Permissions-Policy` from `next.config.ts`.
+
 ## Where things stand (2026-12-15)
 
 Flight lookups now survive airlines whose radio callsign differs from the flight number
