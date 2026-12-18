@@ -1,13 +1,56 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { FlightStatus, getFlightData } from '@/lib/api';
 import SearchBar from '@/components/SearchBar';
 import FlightCard from '@/components/FlightCard';
-import { Plane } from 'lucide-react';
+import { Plane, History } from 'lucide-react';
 
 import InteractiveBackground from '@/components/InteractiveBackground';
+
+const RECENT_SEARCHES_KEY = 'mlft_recent_searches';
+const EMPTY_RECENTS: string[] = [];
+
+/** Read the last 5 searched flight numbers from localStorage. */
+function readRecentSearches(): string[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((item): item is string => typeof item === 'string')
+        .slice(0, 5);
+    }
+  } catch {
+    // localStorage unavailable or corrupt — start with an empty list.
+  }
+  return EMPTY_RECENTS;
+}
+
+let cachedRecents: string[] | null = null;
+
+/** Snapshot for useSyncExternalStore: stable reference between changes. */
+function getRecentSearches(): string[] {
+  if (cachedRecents === null) cachedRecents = readRecentSearches();
+  return cachedRecents;
+}
+
+/** Write the recents list and update the snapshot cache. */
+function writeRecentSearches(list: string[]): void {
+  cachedRecents = list;
+  try {
+    window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(list));
+  } catch {
+    // Storage full or unavailable — recents stay session-only.
+  }
+}
+
+/** Re-read when another tab changes the stored list. */
+function subscribeToStorage(callback: () => void): () => void {
+  window.addEventListener('storage', callback);
+  return () => window.removeEventListener('storage', callback);
+}
 
 // Dynamically import the map component to avoid SSR issues with Leaflet/Globe
 const FlightMap = dynamic(() => import('@/components/FlightMap'), {
@@ -27,9 +70,24 @@ export default function Home() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [lastSuccessfulUpdate, setLastSuccessfulUpdate] = useState<Date | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const recentSearches = useSyncExternalStore(
+    subscribeToStorage,
+    getRecentSearches,
+    () => EMPTY_RECENTS,
+  );
+  const [, bumpRecents] = useState(0);
   const requestId = useRef(0);
   const activeController = useRef<AbortController | null>(null);
   const refreshInFlight = useRef(false);
+
+  const rememberSearch = (flightNumber: string) => {
+    const normalized = flightNumber.trim().toUpperCase().replace(/\s+/g, '');
+    if (!normalized) return;
+    writeRecentSearches(
+      [normalized, ...recentSearches.filter((item) => item !== normalized)].slice(0, 5),
+    );
+    bumpRecents((n) => n + 1);
+  };
 
   const handleSearch = useCallback(async (flightNumber: string) => {
     activeController.current?.abort();
@@ -59,6 +117,7 @@ export default function Home() {
         setFlightData(data);
         setSearchQuery(flightNumber);
         setLastSuccessfulUpdate(new Date());
+        rememberSearch(flightNumber);
       } else {
         setError('No flight data is available for that search. Check the flight number and try again.');
       }
@@ -177,6 +236,25 @@ export default function Home() {
         <div className="mb-12 flex flex-col items-center gap-6">
           <div className="w-full max-w-2xl">
             <SearchBar onSearch={handleSearch} isLoading={loading} />
+            {recentSearches.length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <History size={14} aria-hidden="true" />
+                  Recent
+                </span>
+                {recentSearches.map((flightNumber) => (
+                  <button
+                    key={flightNumber}
+                    type="button"
+                    onClick={() => handleSearch(flightNumber)}
+                    aria-label={`Search ${flightNumber}`}
+                    className="rounded-full border border-slate-700 bg-slate-800/60 px-3.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-blue-500/50 hover:bg-slate-800 hover:text-blue-300"
+                  >
+                    {flightNumber}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {error && (
