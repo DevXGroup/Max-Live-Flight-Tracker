@@ -129,3 +129,7 @@ three existing provider secret values with zero matches; values were not printed
 production error-log query returned zero rows. The staged-patch Gitleaks scan had zero
 findings. These checks do not establish a verified log-drain endpoint or complete provider
 coverage.
+
+## 2026-12-18 Dependabot lockfile patch
+
+npm audit fix (lockfile only): cross-spawn 7.1.2, minimatch 11.0.18 (transitive), semver 7.8.6/6.3.2, typescript-eslint 8.76. test 56 pass, lint 0 errors, build pass. npm audit: 0 vulnerabilities.
