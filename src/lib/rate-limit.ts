@@ -17,6 +17,8 @@ export function createRateLimiter({ limit, windowMs, maxKeys = 5_000 }: { limit:
                 for (const [k, w] of windows) if (now - w.start >= windowMs) windows.delete(k);
                 if (windows.size >= maxKeys) windows.delete(windows.keys().next().value as string);
             }
+            // Delete first so a renewed window moves to the end and is evicted last.
+            windows.delete(key);
             windows.set(key, { start: now, count: 1 });
             return { ok: true };
         }

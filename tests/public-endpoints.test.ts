@@ -30,6 +30,15 @@ test('limiter memory stays bounded', () => {
     assert.deepEqual(limit('a', 1), { ok: true }, 'oldest key was evicted');
 });
 
+test('a renewed window is not evicted before older ones', () => {
+    const limit = createRateLimiter({ limit: 1, windowMs: 1_000, maxKeys: 2 });
+    limit('a', 0); limit('b', 500);
+    limit('a', 1_000); // a renews and is now the newest
+    assert.equal(limit('a', 1_001).ok, false, 'a is blocked in its new window');
+    limit('c', 1_200); // full: evicts the oldest live window (b), not a
+    assert.equal(limit('a', 1_300).ok, false, 'a keeps its count');
+});
+
 test('client key prefers the Vercel client IP headers', () => {
     const h = (o: Record<string, string>) => ({ get: (k: string) => o[k] ?? null });
     assert.equal(clientKey(h({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '1.1.1.1' })), '9.9.9.9');
