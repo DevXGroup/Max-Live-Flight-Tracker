@@ -229,19 +229,19 @@ export default function Home() {
                 className="h-8 w-auto object-contain brightness-90 group-hover:brightness-110 group-hover:scale-105 transition-all"
               />
               <div className="text-left">
-                <p className="text-[10px] text-slate-500 uppercase tracking-[0.2em] font-semibold">Brought to you by</p>
+                <p className="text-[10px] text-slate-400 uppercase tracking-[0.2em] font-semibold">Brought to you by</p>
                 <p className="font-bold text-slate-300 group-hover:text-blue-400 transition-colors tracking-tight">DevX Group LLC</p>
-                <p className="text-[10px] text-slate-500">Flight data sources are listed with each result</p>
+                <p className="text-[10px] text-slate-400">Flight data sources are listed with each result</p>
               </div>
             </a>
             <div className="flex gap-6 mt-2">
-              <a href="https://devxgroup.io" className="text-xs text-slate-500 hover:text-blue-400 transition-colors">Our Website</a>
-              <a href="https://devxgroup.io/contact" className="text-xs text-slate-500 hover:text-blue-400 transition-colors">Contact Us</a>
-              <a href="https://devxgroup.io/services" className="text-xs text-slate-500 hover:text-blue-400 transition-colors">Services</a>
+              <a href="https://devxgroup.io" className="text-xs text-slate-400 hover:text-blue-400 transition-colors">Our Website</a>
+              <a href="https://devxgroup.io/contact" className="text-xs text-slate-400 hover:text-blue-400 transition-colors">Contact Us</a>
+              <a href="https://devxgroup.io/services" className="text-xs text-slate-400 hover:text-blue-400 transition-colors">Services</a>
             </div>
             <a href="/data-and-privacy" className="inline-flex min-h-[44px] items-center px-3 text-xs text-slate-400 underline underline-offset-4 hover:text-blue-300 transition-colors">Data and privacy</a>
             <div className="h-px w-32 bg-gradient-to-r from-transparent via-slate-800 to-transparent my-2" />
-            <p className="text-[10px] text-slate-600 uppercase tracking-widest">© {new Date().getFullYear()} DevX Group LLC. All rights reserved.</p>
+            <p className="text-[10px] text-slate-400 uppercase tracking-widest">© {new Date().getFullYear()} DevX Group LLC. All rights reserved.</p>
           </div>
         </footer>
       </div>

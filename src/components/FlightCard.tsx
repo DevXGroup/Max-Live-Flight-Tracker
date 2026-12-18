@@ -87,7 +87,7 @@ export default function FlightCard({ flight, lastSuccessfulUpdate = null, refres
     const warnings = flight.dataQuality.warnings.filter(Boolean);
 
     return (
-        <div className="glass-panel rounded-2xl p-6 md:p-8 w-full max-w-4xl mx-auto text-white shadow-2xl animate-fade-in">
+        <section aria-labelledby="flight-result-heading" className="glass-panel rounded-2xl p-6 md:p-8 w-full max-w-4xl mx-auto text-white shadow-2xl animate-fade-in">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 border-b border-white/10 pb-6">
                 <div>
                     <div className="flex items-center gap-3 mb-2">
@@ -105,7 +105,7 @@ export default function FlightCard({ flight, lastSuccessfulUpdate = null, refres
                         </span>
                     </div>
                     <div className="flex items-center gap-3 min-w-0">
-                        <h2 className="text-3xl font-bold tracking-tight">{flight.flightNumber}</h2>
+                        <h2 id="flight-result-heading" className="text-3xl font-bold tracking-tight">{flight.flightNumber}</h2>
                         <span className="text-gray-400 text-lg">•</span>
                         <p className="text-gray-400 text-lg truncate">{flight.airline || 'Unknown airline'}</p>
                     </div>
@@ -239,11 +239,11 @@ export default function FlightCard({ flight, lastSuccessfulUpdate = null, refres
                 </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500" aria-label="Flight data sources">
+            <div role="group" aria-label="Flight data sources" className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
                 <span>Position: {positionSource}{positionAge !== 'Unavailable' ? ` · observed ${positionAge}` : ''}</span>
                 <span>Route: {routeSource}{routeSource.toLowerCase().includes('virtual radar') && <> · <a className="underline hover:text-white" href="https://github.com/vradarserver/standing-data" target="_blank" rel="noreferrer">reference</a> · <a className="underline hover:text-white" href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noreferrer">CC0</a></>}</span>
                 <span>Schedule: {scheduleSource}</span>
             </div>
-        </div>
+        </section>
     );
 }
