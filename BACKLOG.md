@@ -2,7 +2,7 @@
 project: max-live-flight-tracker
 name: Live Flight Tracker
 status: live
-updated: 2026-12-15
+updated: 2026-12-18
 health: healthy
 where_we_are: "2026-12-15: callsign-mismatch failovers (aircraft id, tail number, route search, reference route) and AviationStack local-time fix. Live BA460/BA458 tracked. See docs/FLIGHT-DATA-CONTRACT.md Failover order."
 todos:
@@ -10,6 +10,11 @@ todos:
     priority: P1
     title: "Open-source launch: social preview image, good-first-issue tickets, Show HN and awesome-list submissions"
     why: "2026-12-07 polish added MIT LICENSE, README with hero images, CONTRIBUTING, SECURITY, issue templates and repo topics. Traction needs the launch steps in powerkit/docs/OPEN-SOURCE-PLAN.md; posting needs Max's yes."
+    owner: claude
+  - id: shared-rate-limit
+    priority: P3
+    title: "Shared rate limit for /api/flight (Vercel Firewall rate rule on /api/flight)"
+    why: "2026-12-18: /api/flight has a 20/min per-IP limiter, but it is per serverless instance (no shared store in this repo). A Vercel Firewall rate-limit rule gives one shared ceiling with no code; it is a project setting change, so record it in powerkit cleanups when added."
     owner: claude
   - id: add-monitoring
     priority: P2
